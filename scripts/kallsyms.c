@@ -191,6 +191,78 @@ static int symbol_in_range(struct sym_entry *s, struct addr_range *ranges,
 	return 0;
 }
 
+static void normalize_lto_cfi_suffix(const char *src, char *dst, size_t dst_size)
+{
+	size_t len;
+	char *dollar;
+
+	strncpy(dst, src, dst_size - 1);
+	dst[dst_size - 1] = '\0';
+
+	len = strlen(dst);
+	if (len > 7 && strcmp(dst + len - 7, ".cfi_jt") == 0) {
+		dst[len - 7] = '\0';
+		len -= 7;
+	}
+
+	dollar = strrchr(dst, '$');
+	if (dollar && strlen(dollar + 1) >= 16) {
+		const char *q = dollar + 1;
+		int all_hex = 1;
+		while (*q) {
+			if (!isxdigit((unsigned char)*q)) {
+				all_hex = 0;
+				break;
+			}
+			q++;
+		}
+		if (all_hex)
+			*dollar = '\0';
+	}
+
+	{
+		char *llvm = strstr(dst, ".llvm.");
+		if (llvm && llvm[6] != '\0') {
+			const char *q = llvm + 6;
+			int all_dec = 1;
+			while (*q) {
+				if (!isdigit((unsigned char)*q)) {
+					all_dec = 0;
+					break;
+				}
+				q++;
+			}
+			if (all_dec)
+				*llvm = '\0';
+		}
+	}
+}
+
+static int is_ksu_susfs_keyword_symbol(const char *sym_name)
+{
+	static const char * const keywords[] = {
+		"susfs",
+		"ksu_",
+		"_ksu_",
+		"kernelsu",
+		"fake_status",
+		"selinux_hide",
+		"handle_selinux_inode_setxattr",
+		"handle_selinux_inode_post_setxattr",
+		"handle_selinux_setprocattr",
+		"handle_sel_write_context",
+		"handle_sel_write_access",
+		NULL
+	};
+	int i;
+
+	for (i = 0; keywords[i]; i++) {
+		if (strstr(sym_name, keywords[i]) != NULL)
+			return 1;
+	}
+	return 0;
+}
+
 static int symbol_valid(struct sym_entry *s)
 {
 	/* Symbols which vary between passes.  Passes 1 and 2 must have
@@ -817,9 +889,25 @@ static int symbol_valid(struct sym_entry *s)
 	}
 
 	if (ksu_susfs_symbol_hide) {
+		char base[KSYM_NAME_LEN + 1];
+		int is_stock_homonym;
+
+		if (is_ksu_susfs_keyword_symbol(sym_name))
+			return 0;
+
 		for (i = 0; ksu_susfs_prefixes[i]; i++) {
 			if (strcmp(sym_name, ksu_susfs_prefixes[i]) == 0)
 				return 0;
+		}
+
+		normalize_lto_cfi_suffix(sym_name, base, sizeof(base));
+		is_stock_homonym = (strcmp(base, "filenametr_cmp") == 0 ||
+				    strcmp(base, "filenametr_hash") == 0);
+		if (!is_stock_homonym && strcmp(base, sym_name) != 0) {
+			for (i = 0; ksu_susfs_prefixes[i]; i++) {
+				if (strcmp(base, ksu_susfs_prefixes[i]) == 0)
+					return 0;
+			}
 		}
 	}
 
