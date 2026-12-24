@@ -58,6 +58,11 @@
 #include "policydb.h"
 #include "sidtab.h"
 #include "services.h"
+#ifdef CONFIG_KSU_SUSFS
+extern bool susfs_is_current_ksu_domain(void);
+extern bool susfs_is_sus_type_rcu(u32 sid);
+extern void susfs_spoof_avd_allowed_rcu(u32 s_type, u32 t_type, u32 c_type, u32 *avd_allowed);
+#endif // #ifdef CONFIG_KSU_SUSFS
 #include "conditional.h"
 #include "mls.h"
 #include "objsec.h"
@@ -2198,7 +2203,14 @@ int security_load_policy(struct selinux_state *state, void *data, size_t len)
 		state->ss->sidtab = newsidtab;
 		security_load_policycaps(state);
 		state->initialized = 1;
+	#ifdef CONFIG_KSU_SUSFS
+	if (susfs_is_current_ksu_domain())
+		seqno = state->ss->latest_granting;
+	else
 		seqno = ++state->ss->latest_granting;
+#else
+	seqno = ++state->ss->latest_granting;
+#endif // #ifdef CONFIG_KSU_SUSFS
 		selinux_complete_init();
 		avc_ss_reset(state->avc, seqno);
 		selnl_notify_policyload(seqno);
@@ -2272,7 +2284,14 @@ int security_load_policy(struct selinux_state *state, void *data, size_t len)
 	oldmapping = state->ss->map.mapping;
 	state->ss->map.mapping = newmap.mapping;
 	state->ss->map.size = newmap.size;
+#ifdef CONFIG_KSU_SUSFS
+	if (susfs_is_current_ksu_domain())
+		seqno = state->ss->latest_granting;
+	else
+		seqno = ++state->ss->latest_granting;
+#else
 	seqno = ++state->ss->latest_granting;
+#endif // #ifdef CONFIG_KSU_SUSFS
 	write_unlock_irq(&state->ss->policy_rwlock);
 
 	/* Free the old policydb and SID table. */
@@ -2976,7 +2995,14 @@ int security_set_bools(struct selinux_state *state, int len, int *values)
 			goto out;
 	}
 
+#ifdef CONFIG_KSU_SUSFS
+	if (susfs_is_current_ksu_domain())
+		seqno = state->ss->latest_granting;
+	else
+		seqno = ++state->ss->latest_granting;
+#else
 	seqno = ++state->ss->latest_granting;
+#endif // #ifdef CONFIG_KSU_SUSFS
 	rc = 0;
 out:
 	write_unlock_irq(&state->ss->policy_rwlock);
