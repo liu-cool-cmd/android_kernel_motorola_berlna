@@ -59,6 +59,7 @@
 
 #include <asm/tlbflush.h>
 #include <asm/div64.h>
+#include <asm/cpufeature.h>
 
 #include <linux/swapops.h>
 #include <linux/balloon_compaction.h>
@@ -2711,7 +2712,10 @@ DEFINE_STATIC_KEY_ARRAY_FALSE(lru_gen_caps, NR_LRU_GEN_CAPS);
 #ifndef arch_has_hw_pte_young
 static inline bool arch_has_hw_pte_young(void)
 {
-	return IS_ENABLED(CONFIG_ARM64_HW_AFDBM);
+	return IS_ENABLED(CONFIG_ARM64_HW_AFDBM) &&
+	       cpuid_feature_extract_unsigned_field(
+		       read_sanitised_ftr_reg(SYS_ID_AA64MMFR1_EL1),
+		       ID_AA64MMFR1_HADBS_SHIFT) >= 1;
 }
 #endif
 
