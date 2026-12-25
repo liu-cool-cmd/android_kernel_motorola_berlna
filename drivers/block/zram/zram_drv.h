@@ -39,7 +39,7 @@
  * The lower ZRAM_FLAG_SHIFT bits is for object size (excluding header),
  * the higher bits is for zram_pageflags.
  */
-#define ZRAM_FLAG_SHIFT 24
+#define ZRAM_FLAG_SHIFT (PAGE_SHIFT + 1)
 
 /* Flags for zram pages (table[page_no].flags) */
 enum zram_pageflags {
@@ -62,10 +62,15 @@ struct zram_table_entry {
 		unsigned long handle;
 		unsigned long element;
 	};
-	unsigned long flags;
-#ifdef CONFIG_ZRAM_MEMORY_TRACKING
-	ktime_t ac_time;
+	union {
+		unsigned long __lock;
+		struct {
+			u32 flags;
+#ifdef CONFIG_ZRAM_TRACK_ENTRY_ACTIME
+			u32 ac_time;
 #endif
+		} attr;
+	};
 };
 
 struct zram_stats {
