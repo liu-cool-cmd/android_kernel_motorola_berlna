@@ -17,23 +17,32 @@
 
 #define ZSTD_DEF_LEVEL	3
 
+static int compression_level = ZSTD_DEF_LEVEL;
+module_param(compression_level, int, 0644);
+MODULE_PARM_DESC(compression_level, "Zstd compression level (1..22, default 3)");
+
 struct zstd_ctx {
 	ZSTD_CCtx *cctx;
 	ZSTD_DCtx *dctx;
 	void *cwksp;
 	void *dwksp;
+	ZSTD_parameters params;
 };
 
 static ZSTD_parameters zstd_params(void)
 {
-	return ZSTD_getParams(ZSTD_DEF_LEVEL, 0, 0);
+	int level = clamp(READ_ONCE(compression_level), 1, ZSTD_maxCLevel());
+
+	return ZSTD_getParams(level, 0, 0);
 }
 
 static int zstd_comp_init(struct zstd_ctx *ctx)
 {
 	int ret = 0;
-	const ZSTD_parameters params = zstd_params();
-	const size_t wksp_size = ZSTD_CCtxWorkspaceBound(params.cParams);
+	size_t wksp_size;
+
+	ctx->params = zstd_params();
+	wksp_size = ZSTD_CCtxWorkspaceBound(ctx->params.cParams);
 
 	ctx->cwksp = vzalloc(wksp_size);
 	if (!ctx->cwksp) {
@@ -152,9 +161,8 @@ static int __zstd_compress(const u8 *src, unsigned int slen,
 {
 	size_t out_len;
 	struct zstd_ctx *zctx = ctx;
-	const ZSTD_parameters params = zstd_params();
-
-	out_len = ZSTD_compressCCtx(zctx->cctx, dst, *dlen, src, slen, params);
+	out_len = ZSTD_compressCCtx(zctx->cctx, dst, *dlen, src, slen,
+				    zctx->params);
 	if (ZSTD_isError(out_len))
 		return -EINVAL;
 	*dlen = out_len;
