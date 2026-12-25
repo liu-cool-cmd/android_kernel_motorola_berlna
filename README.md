@@ -1,182 +1,69 @@
-# How do I submit patches to Android Common Kernels
+# Motorola Edge 2021 (`berlna` / SM7325) Kernel
 
-1. BEST: Make all of your changes to upstream Linux. If appropriate, backport to the stable releases.
-   These patches will be merged automatically in the corresponding common kernels. If the patch is already
-   in upstream Linux, post a backport of the patch that conforms to the patch requirements below.
+**English** | [简体中文](README_zh.md)
 
-2. LESS GOOD: Develop your patches out-of-tree (from an upstream Linux point-of-view). Unless these are
-   fixing an Android-specific bug, these are very unlikely to be accepted unless they have been
-   coordinated with kernel-team@android.com. If you want to proceed, post a patch that conforms to the
-   patch requirements below.
+Production-audited **Linux 5.4.254** QGKI kernel for Motorola Edge 2021 (`XT2141-2` / `berlna`, Snapdragon 778G / SM7325 / Lahaina) running stock Android 13, featuring **SukiSU Nova**, **SUSFS v2.4.0**, **zero-ABI-drift MGLRU + MMU Walk**, **ZRAM Recompression (`lz4 -> zstd`)**, **Re:Kernel v8.5**, **BTF 5.4**, **Samsung SSG**, **TCP BBR**, and **ARM64 NEON LZ4**.
 
-# Common Kernel patch requirements
+> Companion userspace optimizer module: **[liu-cool-cmd/berlna-mem-opt](https://github.com/liu-cool-cmd/berlna-mem-opt)** (standalone Rust `berlna-mmd` daemon + G3 tuning + BBR/FQ & SSG activation, **0 SELinux rules**, **0 UFS writeback**).
 
-- All patches must conform to the Linux kernel coding standards and pass `script/checkpatch.pl`
-- Patches shall not break gki_defconfig or allmodconfig builds for arm, arm64, x86, x86_64 architectures
-(see  https://source.android.com/setup/build/building-kernels)
-- If the patch is not merged from an upstream branch, the subject must be tagged with the type of patch:
-`UPSTREAM:`, `BACKPORT:`, `FROMGIT:`, `FROMLIST:`, or `ANDROID:`.
-- All patches must have a `Change-Id:` tag (see https://gerrit-review.googlesource.com/Documentation/user-changeid.html)
-- If an Android bug has been assigned, there must be a `Bug:` tag.
-- All patches must have a `Signed-off-by:` tag by the author and the submitter
+---
 
-Additional requirements are listed below based on patch type
+## Feature Matrix
 
-## Requirements for backports from mainline Linux: `UPSTREAM:`, `BACKPORT:`
+| Category | Component | Notes |
+|---|---|---|
+| **Stock Hardware** | `techpack/dataipa` + `techpack/video` | Full 5G NR_SA / IPA / GSI / Venus support; **67/67 active** & **107/107 top-level** stock vendor modules load with zero CRC mismatches |
+| **Root & Hiding** | SukiSU Nova (`builtin-new`) + SUSFS v2.4.0 | Inline hooks, `KPM=n`, full kallsyms stealth for `susfs`/`kernelsu`/`sukisu` |
+| **Memory (MGLRU)** | Multi-Gen LRU + MMU Walk | Default `0x0003` (runtime switchable via `/sys/kernel/mm/lru_gen/enabled`); zero DWARF layout drift across 16 core structs |
+| **Memory (ZRAM)** | `CONFIG_ZRAM_MULTI_COMP` + `CONFIG_ZRAM_TRACK_ENTRY_ACTIME` | Backported Linux 6.2–6.19 `recomp_algorithm`, batched `recompress` (`max_pages=`, `priority=`, `threshold=`), incompressible writeback, packed `u32` second `ac_time` (16 B/slot, 0 extra vmalloc overhead), upstream stability/race fixes |
+| **Compression** | ARM64 `lz4armv8.S` + `crypto/zstd` `compression_level` | Configurable `/sys/module/zstd/parameters/compression_level` (`1..22`, default `3`) with per-context snapshot safety |
+| **I/O & Network** | Samsung SSG + TCP BBR + `fq` / `fq_codel` | Compiled in; kernel keeps stock `bfq` / `cubic` defaults until switched at runtime (enabled by default in `berlna-mem-opt v1.0.2`) |
+| **Ecosystem** | `TMPFS_XATTR` / `TMPFS_POSIX_ACL` + Re:Kernel v8.5 + BTF 5.4 | Mountify tmpfs backend ready; Cirno Recycle+ Netlink backend (`/proc/rekernel/22`); 5.4-compatible `.BTF` (`pahole v1.25`, `max_kind=15`) |
+| **Stability & Hardening** | Strict CFI + ThinLTO + MODVERSIONS + 23 upstream fixes | `CFI_PERMISSIVE=n`, `INIT_ON_ALLOC_DEFAULT_ON=y`, `INIT_STACK_ALL_ZERO=y`, `QCOM_RTIC=y`; high-overhead debug options disabled |
 
-- If the patch is a cherry-pick from Linux mainline with no changes at all
-    - tag the patch subject with `UPSTREAM:`.
-    - add upstream commit information with a `(cherry-picked from ...)` line
-    - Example:
-        - if the upstream commit message is
-```
-        important patch from upstream
+---
 
-        This is the detailed description of the important patch
+## Branches & Tags
 
-        Signed-off-by: Fred Jones <fred.jones@foo.org>
-```
-        - then Joe Smith would upload the patch for the common kernel as
-```
-        UPSTREAM: important patch from upstream
+| Branch / Tag | Description |
+|---|---|
+| `sukisu-nova-susfs-perf-mglru-zramcomp` *(default)* | Current stable release with ZRAM Recompression + configurable `zstd` level |
+| `freeze-sukisu-nova-susfs-perf-mglru-zramcomp` *(tag)* | Release tag matching flashed `boot_a` image |
+| `sukisu-nova-susfs-perf-mglru` / `freeze-sukisu-nova-susfs-perf-mglru` | Previous frozen release (MGLRU without ZRAM Recompression) |
+| `baseline-5.4.254-techpacks` *(tag)* | Clean stock-equivalent baseline with full Techpacks |
 
-        This is the detailed description of the important patch
+---
 
-        Signed-off-by: Fred Jones <fred.jones@foo.org>
+## Verification & Offline Gates
 
-        Bug: 135791357
-        Change-Id: I4caaaa566ea080fa148c5e768bb1a0b6f7201c01
-        (cherry-picked from c31e73121f4c1ec41143423ac6ce3ce6dafdcec1)
-        Signed-off-by: Joe Smith <joe.smith@foo.org>
-```
+Every release passes 6 strict offline gates before device testing:
+1. **Kconfig audit**: enforces strict CFI, ThinLTO, MODVERSIONS, `KPM=n`, and all expected subsystems.
+2. **DWARF `pahole` check**: 0 layout diff lines across 16 core kernel structs (`mm_struct`, `mem_cgroup`, `pglist_data`, `page`, `task_struct`, etc.).
+3. **Zero ABI drift**: `Module.symvers` 0-line diff vs frozen baseline; `67/67` active (`5379/5379`) and `107/107` top-level stock modules (`0` CRC mismatches).
+4. **BTF 5.4 compatibility**: `magic=0xeb9f`, `version=1`, `max_kind=15`, `kinds>15={}`.
+5. **Kallsyms stealth**: no `susfs`/`kernelsu`/`sukisu` symbol leaks.
+6. **Completeness & boot repack**: Kbuild linkage, initcall ordering, OF compat tables, and AOSP `mkbootimg` boot v3 roundtrip verification.
 
-- If the patch requires any changes from the upstream version, tag the patch with `BACKPORT:`
-instead of `UPSTREAM:`.
-    - use the same tags as `UPSTREAM:`
-    - add comments about the changes under the `(cherry-picked from ...)` line
-    - Example:
-```
-        BACKPORT: important patch from upstream
+Live validation on `XT2141-2` (`boot_a`): SELinux `Enforcing`, 5G `NR_SA` voice/data + Wi-Fi + 67/67 modules OK, bit-exact SHA-256 `zram1` recompression check (`zstd` levels 3 & 1), 20-cycle concurrent `idle`/`recompress`/`compact` stress test with **0 `dmesg` errors**.
 
-        This is the detailed description of the important patch
+---
 
-        Signed-off-by: Fred Jones <fred.jones@foo.org>
+## Downloads & Companion Module
 
-        Bug: 135791357
-        Change-Id: I4caaaa566ea080fa148c5e768bb1a0b6f7201c01
-        (cherry-picked from c31e73121f4c1ec41143423ac6ce3ce6dafdcec1)
-        [ Resolved minor conflict in drivers/foo/bar.c ]
-        Signed-off-by: Joe Smith <joe.smith@foo.org>
-```
+- Kernel images (`Image`, `boot-flashed-unsigned.img`, `SHA256SUMS.txt`): [Releases](https://github.com/liu-cool-cmd/android_kernel_motorola_berlna/releases)
+- Userspace daemon & tuning module: [berlna-mem-opt Releases](https://github.com/liu-cool-cmd/berlna-mem-opt/releases)
 
-## Requirements for other backports: `FROMGIT:`, `FROMLIST:`,
+> **Flashing note**: `boot-flashed-unsigned.img` is an unsigned boot v3 image for unlocked bootloaders. Verify your active slot (`fastboot getvar current-slot`) and flash only `boot_a` (or test temporarily with `fastboot boot`). Do not modify `vendor`.
 
-- If the patch has been merged into an upstream maintainer tree, but has not yet
-been merged into Linux mainline
-    - tag the patch subject with `FROMGIT:`
-    - add info on where the patch came from as `(cherry picked from commit <sha1> <repo> <branch>)`. This
-must be a stable maintainer branch (not rebased, so don't use `linux-next` for example).
-    - if changes were required, use `BACKPORT: FROMGIT:`
-    - Example:
-        - if the commit message in the maintainer tree is
-```
-        important patch from upstream
+## Build Notes
 
-        This is the detailed description of the important patch
+- Toolchain: Android Clang `r383902b1` (`LLVM=1 LLVM_IAS=0`), GCC 4.9 binutils (`aarch64-linux-android-4.9`, `arm-linux-androideabi-4.9`), `pahole v1.25` for BTF 5.4.
+- Required external companion trees (not vendored in this repo):
+  - `KernelSU/` (SukiSU Nova `builtin-new` @ `5a3ec414`) symlinked at `drivers/kernelsu -> ../KernelSU/kernel`
+  - `techpack/dataipa` @ `949b28795`
+  - `techpack/video` @ `264bc5f57`
+- Stock Linux README is intentionally preserved unmodified as `README`.
 
-        Signed-off-by: Fred Jones <fred.jones@foo.org>
-```
-        - then Joe Smith would upload the patch for the common kernel as
-```
-        FROMGIT: important patch from upstream
+## License
 
-        This is the detailed description of the important patch
-
-        Signed-off-by: Fred Jones <fred.jones@foo.org>
-
-        Bug: 135791357
-        (cherry picked from commit 878a2fd9de10b03d11d2f622250285c7e63deace
-         https://git.kernel.org/pub/scm/linux/kernel/git/foo/bar.git test-branch)
-        Change-Id: I4caaaa566ea080fa148c5e768bb1a0b6f7201c01
-        Signed-off-by: Joe Smith <joe.smith@foo.org>
-```
-
-
-- If the patch has been submitted to LKML, but not accepted into any maintainer tree
-    - tag the patch subject with `FROMLIST:`
-    - add a `Link:` tag with a link to the submittal on lore.kernel.org
-    - if changes were required, use `BACKPORT: FROMLIST:`
-    - Example:
-```
-        FROMLIST: important patch from upstream
-
-        This is the detailed description of the important patch
-
-        Signed-off-by: Fred Jones <fred.jones@foo.org>
-
-        Bug: 135791357
-        Link: https://lore.kernel.org/lkml/20190619171517.GA17557@someone.com/
-        Change-Id: I4caaaa566ea080fa148c5e768bb1a0b6f7201c01
-        Signed-off-by: Joe Smith <joe.smith@foo.org>
-```
-
-## Requirements for Android-specific patches: `ANDROID:`
-
-- If the patch is fixing a bug to Android-specific code
-    - tag the patch subject with `ANDROID:`
-    - add a `Fixes:` tag that cites the patch with the bug
-    - Example:
-```
-        ANDROID: fix android-specific bug in foobar.c
-
-        This is the detailed description of the important fix
-
-        Fixes: 1234abcd2468 ("foobar: add cool feature")
-        Change-Id: I4caaaa566ea080fa148c5e768bb1a0b6f7201c01
-        Signed-off-by: Joe Smith <joe.smith@foo.org>
-```
-
-- If the patch is a new feature
-    - tag the patch subject with `ANDROID:`
-    - add a `Bug:` tag with the Android bug (required for android-specific features)
-
-# Vibrator driver for HHG device
-## How to merge the driver into kernel source tree
-
- 1. Copy \${this_project}/drivers/hid/hid-aksys.c into \${your_kernel_root}/drivers/hid/
-
- 2. Compare and merge \${this_project}/drivers/hid/hid-ids.h into \${your_kernel_root}/drivers/hid/hid-ids.h :
- Add the following code before the last line of this file
-
-    ```c
-		#define USB_VENDER_ID_QUALCOMM  0x0a12
-		#define USB_VENDER_ID_TEMP_HHG_AKSY 0x1234
-		#define USB_PRODUCT_ID_AKSYS_HHG  0x1000
-    ```
-
- 3. Merge \${this_project}/drivers/hid/Kconfig into \${your_kernel_root}/drivers/hid/Kconfig :
-Add the following code before the last line of this file
-
-		config HID_AKSYS_QRD
-    		tristate "AKSys gamepad USB adapter support"
-    		depends on HID
-    		---help---
-    		Support for AKSys gamepad USB adapter
-
-    	config AKSYS_QRD_FF
-    		bool "AKSys gamepad USB adapter force feedback support"
-    		depends on HID_AKSYS_QRD
-    		select INPUT_FF_MEMLESS
-    		---help---
-    		Say Y here if you have a AKSys gamepad USB adapter and want to
-    		enable force feedback support for it.
-    		
- 4. Merge \${this_project}/drivers/hid/Makefile into \${your_kernel_root}/drivers/hid/Makefile :
- Add the following code at the end of this file
-
-		obj-$(CONFIG_HID_AKSYS_QRD)	+= hid-aksys.o
-		
- 5. Modify your kernel's default build configuration file. Add the following two lines:
-
-        CONFIG_HID_AKSYS_QRD=m
-        CONFIG_AKSYS_QRD_FF=y
+Linux kernel source is licensed under GPL-2.0 (`COPYING`).
